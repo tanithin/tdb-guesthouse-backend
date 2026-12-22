@@ -52,3 +52,42 @@ async def client():
                 await transaction.rollback()
     finally:
         await engine.dispose()
+
+
+@pytest.fixture
+async def inventory(client):
+    http, _ = client
+
+    response = await http.post(
+        "/api/v1/guest-houses",
+        json={
+            "code": uuid4().hex[:12].upper(),
+            "name": "Availability Test",
+            "address": "Kochi",
+        },
+    )
+
+    assert response.status_code == 201
+    house_id = response.json()["data"]["id"]
+
+    room_ids = []
+
+    for number, room_type, capacity in [
+        ("101", "STANDARD", 2),
+        ("102", "STANDARD", 2),
+        ("201", "DELUXE", 4),
+    ]:
+        response = await http.post(
+            "/api/v1/rooms",
+            json={
+                "guest_house_id": house_id,
+                "room_number": number,
+                "room_type": room_type,
+                "capacity": capacity,
+            },
+        )
+
+        assert response.status_code == 201
+        room_ids.append(response.json()["data"]["id"])
+
+    return house_id, room_ids
