@@ -7,14 +7,20 @@ from sqlalchemy import (
     DateTime,
     Enum,
     ForeignKey,
+    String,
+    UniqueConstraint,
+    column,
     func,
+    text,
+)
+from sqlalchemy.dialects.postgresql import (
+    ExcludeConstraint,
+    JSONB,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
 
-from sqlalchemy.dialects.postgresql import ExcludeConstraint
-from sqlalchemy import column, text
 
 class BookingStatus(StrEnum):
     CONFIRMED = "CONFIRMED"
@@ -32,12 +38,18 @@ class Booking(Base):
         ),
         CheckConstraint(
             "guest_count > 0",
-            name="ck_booking_guest_count",
+            name="ck_booking_guest_count_positive",
+        ),
+        UniqueConstraint(
+            "created_by",
+            "idempotency_key",
+            name="uq_booking_user_idempotency_key",
         ),
     )
 
     id: Mapped[UUID] = mapped_column(
-        primary_key=True, default=uuid4
+        primary_key=True,
+        default=uuid4,
     )
 
     guest_house_id: Mapped[UUID] = mapped_column(
@@ -51,14 +63,14 @@ class Booking(Base):
     )
 
     check_in: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True)
+        DateTime(timezone=True),
     )
 
     check_out: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True)
+        DateTime(timezone=True),
     )
 
-    guest_count: Mapped[int]
+    guest_count: Mapped[int] = mapped_column()
 
     status: Mapped[BookingStatus] = mapped_column(
         Enum(BookingStatus, name="booking_status"),
@@ -69,6 +81,24 @@ class Booking(Base):
         DateTime(timezone=True),
         server_default=func.now(),
     )
+
+    # PR 3: Idempotency fields
+
+    idempotency_key: Mapped[str | None] = mapped_column(
+        String(128),
+        nullable=True,
+    )
+
+    request_hash: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+    )
+
+    idempotency_response: Mapped[dict | None] = mapped_column(
+        JSONB(none_as_null=True),
+        nullable=True,
+    )
+
 
 class BookingRoom(Base):
     __tablename__ = "booking_rooms"
@@ -105,12 +135,14 @@ class BookingRoom(Base):
         index=True,
     )
 
+    # PR 2: Double-booking prevention fields
+
     check_in: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True)
+        DateTime(timezone=True),
     )
 
     check_out: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True)
+        DateTime(timezone=True),
     )
 
     is_active: Mapped[bool] = mapped_column(
