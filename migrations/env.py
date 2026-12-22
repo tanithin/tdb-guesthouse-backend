@@ -10,6 +10,7 @@ from app.db.base import Base
 from app.modules.auth.models import User
 from app.modules.guest_houses.models import GuestHouse
 from app.modules.rooms.models import Room
+from app.modules.bookings.models import Booking, BookingRoom
 
 config = context.config
 

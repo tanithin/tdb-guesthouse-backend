@@ -17,6 +17,13 @@ from app.modules.guest_houses.schemas import (
     GuestHouseResponse,
     GuestHouseUpdate,
 )
+from fastapi import Query
+
+from app.modules.rooms import service as room_service
+from app.modules.rooms.schemas import (
+    AvailabilityRequest,
+    AvailabilityResponse,
+)
 
 router = APIRouter(
     prefix="/guest-houses",
@@ -109,4 +116,23 @@ async def update(
     return success_response(
         "Guest house updated",
         GuestHouseResponse.model_validate(result),
+    )
+
+@router.get(
+    "/{guest_house_id}/availability",
+    response_model=APIResponse[AvailabilityResponse],
+)
+async def availability(
+    guest_house_id: UUID,
+    db: DBSession,
+    user: CurrentUser,
+    request: Annotated[AvailabilityRequest, Query()],
+):
+    result = await room_service.get_availability(
+        db, guest_house_id, request
+    )
+
+    return success_response(
+        "Availability retrieved",
+        result,
     )

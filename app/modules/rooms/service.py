@@ -8,7 +8,14 @@ from app.modules.guest_houses import service as guest_house_service
 from app.modules.rooms import repository
 from app.modules.rooms.models import Room
 from app.modules.rooms.schemas import RoomCreate, RoomUpdate
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
+from app.modules.rooms.schemas import (
+    AvailabilityRequest,
+    AvailabilityResponse,
+    RoomResponse,
+)
 
 async def create(
     db: AsyncSession,
@@ -99,3 +106,54 @@ async def update(
     await db.commit()
 
     return room
+
+async def get_availability(
+    db: AsyncSession,
+    guest_house_id: UUID,
+    request: AvailabilityRequest,
+) -> AvailabilityResponse:
+
+    guest_house = await guest_house_service.get(
+        db, guest_house_id
+    )
+
+    if not guest_house.is_active:
+        raise AppException(
+            message="Guest house is inactive",
+            code="GUEST_HOUSE_INACTIVE",
+            status_code=409,
+        )
+
+    timezone = ZoneInfo("Asia/Kolkata")
+
+    check_in = datetime.combine(
+        request.check_in,
+        guest_house.check_in_time,
+        tzinfo=timezone,
+    )
+
+    check_out = datetime.combine(
+        request.check_out,
+        guest_house.check_out_time,
+        tzinfo=timezone,
+    )
+
+    rooms = await repository.get_available_rooms(
+        db,
+        guest_house_id,
+        check_in,
+        check_out,
+        request.room_type,
+    )
+
+    return AvailabilityResponse(
+        guest_house_id=guest_house_id,
+        check_in=request.check_in,
+        check_out=request.check_out,
+        available_room_count=len(rooms),
+        total_capacity=sum(room.capacity for room in rooms),
+        rooms=[
+            RoomResponse.model_validate(room)
+            for room in rooms
+        ],
+    )
