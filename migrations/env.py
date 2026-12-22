@@ -9,6 +9,7 @@ from app.core.config import get_settings
 from app.db.base import Base
 from app.modules.auth.models import User
 from app.modules.guest_houses.models import GuestHouse
+from app.modules.rooms.models import Room
 
 config = context.config
 
