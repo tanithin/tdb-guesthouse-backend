@@ -19,6 +19,9 @@ async def create(
         BookingRoom(
             booking_id=booking.id,
             room_id=room_id,
+            check_in=booking.check_in,
+            check_out=booking.check_out,
+            is_active=True,
         )
         for room_id in room_ids
     ])
