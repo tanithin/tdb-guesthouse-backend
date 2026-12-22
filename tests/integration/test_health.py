@@ -12,7 +12,12 @@ async def test_liveness():
         response = await client.get("/health/live")
 
     assert response.status_code == 200
-    assert response.json() == {"status": "healthy"}
+    assert response.json() == {
+        "success": True,
+        "message": "Application is healthy",
+        "data": {"status": "healthy"},
+        "errors": [],
+    }
 
 
 async def test_readiness():
@@ -24,6 +29,8 @@ async def test_readiness():
             response = await client.get("/health/ready")
 
         assert response.status_code == 200
-        assert response.json() == {"status": "ready"}
+        assert response.json()["success"] is True
+        assert response.json()["data"]["status"] == "ready"
+
     finally:
         await engine.dispose()
