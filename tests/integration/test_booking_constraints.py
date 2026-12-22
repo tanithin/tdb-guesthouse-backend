@@ -6,7 +6,9 @@ from sqlalchemy.exc import IntegrityError
 from app.db.session import get_db
 from app.main import app
 from app.modules.bookings.models import Booking, BookingRoom
+from sqlalchemy.exc import IntegrityError
 
+from app.modules.bookings import repository
 
 async def test_database_prevents_overlapping_booking(
     client, booking_payload
@@ -60,3 +62,36 @@ async def test_database_prevents_overlapping_booking(
     finally:
         await db.rollback()
         await generator.aclose()
+
+async def test_booking_conflict_response(
+    client, booking_payload, monkeypatch
+):
+    http, _ = client
+
+    class ExclusionViolation(Exception):
+        sqlstate = "23P01"
+
+    async def raise_conflict(*args, **kwargs):
+        raise IntegrityError(
+            "INSERT INTO booking_rooms",
+            {},
+            ExclusionViolation(),
+        )
+
+    monkeypatch.setattr(
+        repository,
+        "create",
+        raise_conflict,
+    )
+
+    response = await http.post(
+        "/api/v1/bookings",
+        json=booking_payload,
+    )
+
+    assert response.status_code == 409
+
+    assert (
+        response.json()["errors"][0]["code"]
+        == "ROOM_BOOKING_CONFLICT"
+    )

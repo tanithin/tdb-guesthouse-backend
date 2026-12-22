@@ -14,6 +14,7 @@ from app.modules.bookings.schemas import (
 )
 from app.modules.guest_houses import service as house_service
 from app.modules.rooms import repository as room_repository
+from sqlalchemy.exc import IntegrityError
 
 TIMEZONE = ZoneInfo("Asia/Kolkata")
 
@@ -42,91 +43,101 @@ async def create(
     user: User,
 ) -> BookingResponse:
 
-    guest_house = await house_service.get(
-        db, request.guest_house_id
-    )
-
-    if not guest_house.is_active:
-        raise AppException(
-            message="Guest house is inactive",
-            code="GUEST_HOUSE_INACTIVE",
-            status_code=409,
-        )
-
-    check_in = datetime.combine(
-        request.check_in,
-        guest_house.check_in_time,
-        tzinfo=TIMEZONE,
-    )
-
-    check_out = datetime.combine(
-        request.check_out,
-        guest_house.check_out_time,
-        tzinfo=TIMEZONE,
-    )
-
-    if check_in <= datetime.now(TIMEZONE):
-        raise AppException(
-            message="Check-in must be in the future",
-            code="INVALID_CHECK_IN",
-            status_code=422,
-        )
-
-    rooms = await room_repository.get_available_rooms(
-        db,
-        request.guest_house_id,
-        check_in,
-        check_out,
-        request.room_type,
-    )
-
-    if len(rooms) < request.room_count:
-        raise AppException(
-            message="Insufficient available rooms",
-            code="ROOMS_UNAVAILABLE",
-            status_code=409,
-        )
-
-    # Select rooms with the highest capacity first.
-    selected_rooms = sorted(
-        rooms,
-        key=lambda room: (-room.capacity, room.room_number),
-    )[:request.room_count]
-
-    total_capacity = sum(
-        room.capacity for room in selected_rooms
-    )
-
-    if total_capacity < request.guest_count:
-        raise AppException(
-            message="Insufficient guest capacity",
-            code="INSUFFICIENT_CAPACITY",
-            status_code=409,
-        )
-
-    room_ids = [room.id for room in selected_rooms]
-
-    booking = Booking(
-        guest_house_id=request.guest_house_id,
-        created_by=user.id,
-        check_in=check_in,
-        check_out=check_out,
-        guest_count=request.guest_count,
-    )
-
     try:
+        # Acquire lock before checking room availability.
+        guest_house = await house_service.get_for_update(
+            db, request.guest_house_id
+        )
+
+        if not guest_house.is_active:
+            raise AppException(
+                message="Guest house is inactive",
+                code="GUEST_HOUSE_INACTIVE",
+                status_code=409,
+            )
+
+        check_in = datetime.combine(
+            request.check_in,
+            guest_house.check_in_time,
+            tzinfo=TIMEZONE,
+        )
+
+        check_out = datetime.combine(
+            request.check_out,
+            guest_house.check_out_time,
+            tzinfo=TIMEZONE,
+        )
+
+        if check_in <= datetime.now(TIMEZONE):
+            raise AppException(
+                message="Check-in must be in the future",
+                code="INVALID_CHECK_IN",
+                status_code=422,
+            )
+
+        rooms = await room_repository.get_available_rooms(
+            db,
+            request.guest_house_id,
+            check_in,
+            check_out,
+            request.room_type,
+        )
+
+        if len(rooms) < request.room_count:
+            raise AppException(
+                message="Insufficient available rooms",
+                code="ROOMS_UNAVAILABLE",
+                status_code=409,
+            )
+
+        selected_rooms = sorted(
+            rooms,
+            key=lambda room: (
+                -room.capacity,
+                room.room_number,
+            ),
+        )[:request.room_count]
+
+        if sum(r.capacity for r in selected_rooms) < request.guest_count:
+            raise AppException(
+                message="Insufficient guest capacity",
+                code="INSUFFICIENT_CAPACITY",
+                status_code=409,
+            )
+
+        room_ids = [room.id for room in selected_rooms]
+
+        booking = Booking(
+            guest_house_id=request.guest_house_id,
+            created_by=user.id,
+            check_in=check_in,
+            check_out=check_out,
+            guest_count=request.guest_count,
+        )
+
         await repository.create(db, booking, room_ids)
 
         result = build_response(booking, room_ids)
 
         await db.commit()
 
+        return result
+
+    except IntegrityError as exc:
+        await db.rollback()
+
+        if getattr(exc.orig, "sqlstate", None) == "23P01":
+            raise AppException(
+                message="Selected rooms are no longer available",
+                code="ROOM_BOOKING_CONFLICT",
+                status_code=409,
+            ) from exc
+
+        raise
+
     except Exception:
         await db.rollback()
         raise
-
-    return result
-
 
 async def get(
     db: AsyncSession,
