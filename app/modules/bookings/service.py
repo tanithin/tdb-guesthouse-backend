@@ -12,6 +12,9 @@ from app.modules.bookings.schemas import (
     BookingCreate,
     BookingResponse,
 )
+from app.modules.bookings.idempotency import (
+    generate_request_hash,
+)
 from app.modules.guest_houses import service as house_service
 from app.modules.rooms import repository as room_repository
 from sqlalchemy.exc import IntegrityError
@@ -36,15 +39,60 @@ def build_response(
         created_at=booking.created_at,
     )
 
-
 async def create(
     db: AsyncSession,
     request: BookingCreate,
     user: User,
+    idempotency_key: str | None = None,
 ) -> BookingResponse:
 
     try:
-        # Acquire lock before checking room availability.
+        user_id = user.id
+        request_hash = None
+
+        # Handle idempotent requests before allocating rooms.
+        if idempotency_key is not None:
+
+            request_hash = generate_request_hash(request)
+
+            await repository.lock_idempotency_key(
+                db,
+                user_id,
+                idempotency_key,
+            )
+
+            existing = await repository.get_by_idempotency_key(
+                db,
+                user_id,
+                idempotency_key,
+            )
+
+            if existing is not None:
+
+                if existing.request_hash != request_hash:
+                    raise AppException(
+                        message="Idempotency key already used with a different request",
+                        code="IDEMPOTENCY_KEY_CONFLICT",
+                        status_code=409,
+                    )
+
+                if existing.idempotency_response is None:
+                    raise AppException(
+                        message="Original booking response is unavailable",
+                        code="IDEMPOTENCY_RESPONSE_UNAVAILABLE",
+                        status_code=409,
+                    )
+
+                result = BookingResponse.model_validate(
+                    existing.idempotency_response
+                )
+
+                # Release the advisory lock.
+                await db.commit()
+
+                return result
+
+        # Existing guest house locking logic.
         guest_house = await house_service.get_for_update(
             db, request.guest_house_id
         )
@@ -109,15 +157,23 @@ async def create(
 
         booking = Booking(
             guest_house_id=request.guest_house_id,
-            created_by=user.id,
+            created_by=user_id,
             check_in=check_in,
             check_out=check_out,
             guest_count=request.guest_count,
+            idempotency_key=idempotency_key,
+            request_hash=request_hash,
         )
 
         await repository.create(db, booking, room_ids)
 
         result = build_response(booking, room_ids)
+
+        # Persist the original response in the same transaction.
+        if idempotency_key is not None:
+            booking.idempotency_response = result.model_dump(
+                mode="json"
+            )
 
         await db.commit()
 
@@ -139,6 +195,7 @@ async def create(
         await db.rollback()
         raise
 
+    
 async def get(
     db: AsyncSession,
     booking_id: UUID,
