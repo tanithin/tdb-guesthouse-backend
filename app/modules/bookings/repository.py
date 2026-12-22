@@ -4,7 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.bookings.models import Booking, BookingRoom
-
+from sqlalchemy import select, text
 
 async def create(
     db: AsyncSession,
@@ -69,3 +69,32 @@ async def get_all(
     result = await db.scalars(query)
 
     return list(result.all())
+
+async def lock_idempotency_key(
+    db: AsyncSession,
+    user_id: UUID,
+    key: str,
+) -> None:
+
+    await db.execute(
+        text("""
+            SELECT pg_advisory_xact_lock(
+                hashtextextended(:lock_key, 0)
+            )
+        """),
+        {"lock_key": f"booking:{user_id}:{key}"},
+    )
+
+
+async def get_by_idempotency_key(
+    db: AsyncSession,
+    user_id: UUID,
+    key: str,
+) -> Booking | None:
+
+    query = select(Booking).where(
+        Booking.created_by == user_id,
+        Booking.idempotency_key == key,
+    )
+
+    return await db.scalar(query)

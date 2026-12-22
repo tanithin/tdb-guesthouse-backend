@@ -12,6 +12,8 @@ from app.modules.bookings.schemas import (
     BookingResponse,
 )
 
+from fastapi import Header
+
 router = APIRouter(
     prefix="/bookings",
     tags=["Bookings"],
@@ -31,18 +33,31 @@ BookingUser = Annotated[
     status_code=201,
     response_model=APIResponse[BookingResponse],
 )
-async def create(
+async def create_booking(
     request: BookingCreate,
     db: DBSession,
     user: BookingUser,
+    idempotency_key: Annotated[
+        str | None,
+        Header(
+            alias="Idempotency-Key",
+            min_length=1,
+            max_length=128,
+            pattern=r"^[a-zA-Z0-9._:-]+$",
+        ),
+    ] = None,
 ):
-    result = await service.create(db, request, user)
-
-    return success_response(
-        "Booking confirmed",
-        result,
+    result = await service.create(
+        db,
+        request,
+        user,
+        idempotency_key=idempotency_key,
     )
 
+    return success_response(
+        "Booking created",
+        result,
+    )
 
 @router.get(
     "",
