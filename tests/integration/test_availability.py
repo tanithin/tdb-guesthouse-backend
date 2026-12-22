@@ -124,6 +124,11 @@ async def test_booking_overlap(
             BookingRoom(
                 booking_id=booking.id,
                 room_id=UUID(room_ids[0]),
+                check_in=booking.check_in,
+                check_out=booking.check_out,
+                is_active=(
+                    booking.status == BookingStatus.CONFIRMED
+                ),
             )
         )
 

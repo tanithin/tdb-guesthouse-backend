@@ -79,3 +79,22 @@ async def update(
     await db.commit()
 
     return guest_house
+
+
+async def get_for_update(
+    db: AsyncSession,
+    guest_house_id: UUID,
+) -> GuestHouse:
+
+    guest_house = await repository.get_for_update(
+        db, guest_house_id
+    )
+
+    if guest_house is None:
+        raise AppException(
+            message="Guest house not found",
+            code="GUEST_HOUSE_NOT_FOUND",
+            status_code=404,
+        )
+
+    return guest_house

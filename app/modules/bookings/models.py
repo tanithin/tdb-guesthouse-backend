@@ -13,6 +13,8 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
 
+from sqlalchemy.dialects.postgresql import ExcludeConstraint
+from sqlalchemy import column, text
 
 class BookingStatus(StrEnum):
     CONFIRMED = "CONFIRMED"
@@ -68,9 +70,29 @@ class Booking(Base):
         server_default=func.now(),
     )
 
-
 class BookingRoom(Base):
     __tablename__ = "booking_rooms"
+
+    __table_args__ = (
+        CheckConstraint(
+            "check_out > check_in",
+            name="ck_booking_room_date_range",
+        ),
+        ExcludeConstraint(
+            ("room_id", "="),
+            (
+                func.tstzrange(
+                    column("check_in"),
+                    column("check_out"),
+                    "[)",
+                ),
+                "&&",
+            ),
+            where=text("is_active"),
+            using="gist",
+            name="ex_booking_room_overlap",
+        ),
+    )
 
     booking_id: Mapped[UUID] = mapped_column(
         ForeignKey("bookings.id"),
@@ -81,4 +103,17 @@ class BookingRoom(Base):
         ForeignKey("rooms.id"),
         primary_key=True,
         index=True,
+    )
+
+    check_in: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True)
+    )
+
+    check_out: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True)
+    )
+
+    is_active: Mapped[bool] = mapped_column(
+        default=True,
+        server_default="true",
     )

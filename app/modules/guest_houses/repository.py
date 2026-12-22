@@ -33,3 +33,18 @@ async def get_all(
 
     result = await db.scalars(query)
     return list(result.all())
+
+
+async def get_for_update(
+    db: AsyncSession,
+    guest_house_id: UUID,
+) -> GuestHouse | None:
+
+    query = (
+        select(GuestHouse)
+        .where(GuestHouse.id == guest_house_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+    return await db.scalar(query)

@@ -9,43 +9,6 @@ from app.modules.auth.models import User, UserRole
 from app.core.security import hash_password
 
 
-@pytest.fixture
-async def booking_payload(client, inventory):
-    _, user = client
-    house_id, _ = inventory
-
-    # Persist the mocked authenticated user because
-    # bookings.created_by has a foreign key to users.
-    generator = app.dependency_overrides[get_db]()
-    db = await anext(generator)
-
-    try:
-        db.add(
-            User(
-                id=user.id,
-                email=f"{uuid4()}@example.com",
-                password_hash=hash_password("test-password"),
-                role=user.role,
-            )
-        )
-
-        await db.commit()
-
-    finally:
-        await generator.aclose()
-
-    check_in = date.today() + timedelta(days=10)
-    check_out = check_in + timedelta(days=3)
-
-    return {
-        "guest_house_id": house_id,
-        "check_in": check_in.isoformat(),
-        "check_out": check_out.isoformat(),
-        "room_type": "STANDARD",
-        "room_count": 2,
-        "guest_count": 4,
-    }
-
 
 @pytest.mark.parametrize(
     "role", [UserRole.ONLINE, UserRole.COUNTER]
